@@ -10,7 +10,7 @@ const jiti = createJiti(import.meta.url, {
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, RUN_END_CLICK_GUARD_MS, filterModelOptions, isRunEndStrayClick, modelSupportsImageInput, stacksComposerLayout } = await jiti.import("./ChatInput.tsx");
-const { autoGrowTextarea, scrollTextareaCaretIntoView, replaceLinksWithMarkdown, replaceTextareaRange } = await jiti.import("../lib/composer-textarea.ts");
+const { autoGrowTextarea, scrollTextareaCaretIntoView, replaceLinksWithMarkdown, replaceTextareaRange, textareaLineCount } = await jiti.import("../lib/composer-textarea.ts");
 const { attachPickedFiles, canRestoreUserMessage, getUserMessageText, getUserMessageDraftImages, readImageFile } = await jiti.import("../lib/composer-images.ts");
 const { canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter } = await jiti.import("../lib/composer-slash-commands.ts");
 const { cycleListIndex, getUpwardMenuMaxHeight } = await jiti.import("../lib/composer-menus.ts");
@@ -1109,6 +1109,17 @@ test("grows the composer to its text and hides the scrollbar until the text is t
   autoGrowTextarea(tall);
   assert.equal(tall.style.height, "200px", "the box caps at 200 px");
   assert.equal(tall.style.overflowY, "auto", "capped text scrolls");
+});
+
+test("a draft's lines come from its box, so a wrapped long line counts as several", () => {
+  // An expanded composer offers its button from two lines on; scrollHeight holds
+  // the box, and dividing it by the line box tells wrapped lines from short ones.
+  assert.equal(textareaLineCount({ scrollHeight: 22.4 }, 22.4), 1);
+  assert.equal(textareaLineCount({ scrollHeight: 44.8 }, 22.4), 2);
+  assert.equal(textareaLineCount({ scrollHeight: 22.4 * 9 }, 22.4), 9);
+  // A line box that cannot be measured never claims a second line.
+  assert.equal(textareaLineCount({ scrollHeight: 500 }, Number.NaN), 1);
+  assert.equal(textareaLineCount({ scrollHeight: 500 }, 0), 1);
 });
 
 test("a capped composer keeps its scroll while it regrows, so a caret at the end stays visible", () => {

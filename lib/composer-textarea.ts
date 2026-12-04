@@ -108,3 +108,12 @@ export function autoGrowTextarea(ta: HTMLTextAreaElement): void {
 export function scrollTextareaCaretIntoView(ta: HTMLTextAreaElement): void {
   if (ta.selectionEnd === ta.value.length) ta.scrollTop = ta.scrollHeight;
 }
+
+/**
+ * The lines the draft takes, wrapped ones included, from its box height and
+ * line box: `scrollHeight` alone cannot tell a long line from two short ones.
+ * Returns 1 when the line box cannot be measured.
+ */
+export function textareaLineCount(ta: HTMLTextAreaElement, lineHeight: number): number {
+  return lineHeight > 0 ? Math.max(1, Math.round(ta.scrollHeight / lineHeight)) : 1;
+}

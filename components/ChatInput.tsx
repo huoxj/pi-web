@@ -65,7 +65,7 @@ import {
   getArgumentCompletionTarget,
   replaceArgumentCompletion,
 } from "@/lib/composer-argument-completion";
-import { replaceTextareaRange, autoGrowTextarea, scrollTextareaCaretIntoView } from "@/lib/composer-textarea";
+import { replaceTextareaRange, autoGrowTextarea, scrollTextareaCaretIntoView, textareaLineCount } from "@/lib/composer-textarea";
 import {
   SlashCommandPaletteItem,
   BUILTIN_SLASH_COMMANDS,
@@ -227,6 +227,58 @@ export function isRunEndStrayClick(detail: number, msSinceRunEnd: number): boole
  */
 export function stacksComposerLayout(compact: boolean, isMobile: boolean, isStreaming: boolean): boolean {
   return compact || (isMobile && isStreaming);
+}
+
+/**
+ * The composer's expand toggle: sits above the send button, in its column, on
+ * the card's corner, so a long draft gets a box to write it in.
+ */
+function ComposerExpandButton({ expanded, onClick, label, hint }: {
+  expanded: boolean;
+  onClick: () => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={hint}
+      aria-label={label}
+      aria-expanded={expanded}
+      style={{
+        // The card's own top-right corner, the send button's column.
+        position: "absolute",
+        top: 3,
+        right: 6,
+        display: "grid",
+        placeItems: "center",
+        width: 22,
+        height: 22,
+        padding: 0,
+        border: "none",
+        borderRadius: 6,
+        background: "none",
+        color: "var(--text-dim)",
+        cursor: "pointer",
+        flexShrink: 0,
+      }}
+      onMouseEnter={(e) => {
+        e.currentTarget.style.background = "var(--bg-hover)";
+        e.currentTarget.style.color = "var(--text)";
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.background = "none";
+        e.currentTarget.style.color = "var(--text-dim)";
+      }}
+    >
+      <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {expanded
+          ? <path d="M3.5 1v2.5H1M6.5 1v2.5H9M6.5 9v-2.5H9M3.5 9v-2.5H1" />
+          : <path d="M1 3.5V1h2.5M6.5 1H9v2.5M9 6.5V9H6.5M3.5 9H1V6.5" />}
+      </svg>
+    </button>
+  );
 }
 
 function QueuedMessageRow({ kind, text }: { kind: "steer" | "follow-up"; text: string }) {
@@ -501,6 +553,11 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const [hashSessions, setHashSessions] = useState<SessionInfo[] | null>(null);
   const [hashLoading, setHashLoading] = useState(false);
   const [imageWarningDismissed, setImageWarningDismissed] = useState(false);
+  // The expanded composer: a fixed half of the visible page, for editing a long
+  // draft. Auto-grow is untouched; the box's own min-height does the expanding,
+  // and min-height outranks the 200 px cap.
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [composerLines, setComposerLines] = useState(1);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [historyActiveIndex, setHistoryActiveIndex] = useState(0);
   const [builtinCommandPending, setBuiltinCommandPending] = useState(false);
@@ -891,6 +948,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     clearImages();
     attachedReferencesRef.current = [];
     setAttachedReferences([]);
+    // The draft is gone, and with it the reason for a box half the page tall.
+    setComposerExpanded(false);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
@@ -950,9 +1009,23 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       ta.style.height = "auto";
       ta.style.overflowY = "hidden";
     }
+    // After the height settles: scrollHeight carries the box, not only the text,
+    // so reading it once auto-grow has sized the box gives the draft's own lines.
+    // An empty box measures its placeholder instead, so it never counts lines.
+    setComposerLines(ta.value
+      ? textareaLineCount(ta, Number.parseFloat(getComputedStyle(ta).lineHeight))
+      : 1);
   }, []);
 
-  useLayoutEffect(resizeTextarea, [value, fontSize, uiFontFamily, uiWeight, resizeTextarea]);
+  useLayoutEffect(resizeTextarea, [value, fontSize, uiFontFamily, uiWeight, composerExpanded, resizeTextarea]);
+
+  // Expanded, the box is half the visible page and grows or shrinks with the
+  // window; the width-only observer below would leave overflowY stale.
+  useEffect(() => {
+    if (!composerExpanded) return;
+    window.addEventListener("resize", resizeTextarea);
+    return () => window.removeEventListener("resize", resizeTextarea);
+  }, [composerExpanded, resizeTextarea]);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -1047,6 +1120,10 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const hasInputText = Boolean(value.trim());
   const canQueueStreamingMessage = hasInputText || attachedImages.length > 0 || attachedReferences.length > 0;
   const stackedComposer = stacksComposerLayout(compact, isMobile, isStreaming);
+  // A long draft gets the expand toggle; once open it stays, or a draft emptied
+  // in it would leave a half-page box with no way back.
+  const showComposerExpand = !compact && !isMobile
+    && (composerLines >= 2 || composerExpanded);
   // Warn when images are attached but the selected model is known not to accept
   // image input (#584), including a resolved default. Unknown models stay silent.
   const showImageUnsupportedWarning = (
@@ -2435,6 +2512,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               flexDirection: stackedComposer ? "column" : "row",
               gap: 8,
               alignItems: stackedComposer ? "stretch" : "center",
+              // The expand toggle pins to the card's own top-right corner, in
+              // the send button's column without taking a row of its own.
+              position: "relative",
               background: "var(--bg)",
               border: compact ? "none" : `1px solid ${bashMode ? "var(--tool-bg)" : isStreaming && (onSteer || onFollowUp)
                 ? "rgba(234,179,8,0.4)"
@@ -2445,6 +2525,15 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               transition: "border-color 0.15s, background 0.15s, box-shadow 0.15s",
             } as React.CSSProperties}
           >
+          {/* Two lines or more, or already open: a long draft gets a box to write
+              it in. On a phone half the page is not worth it, and the quote
+              composer is a short excerpt. It shares the send button's column,
+              above it, so the card's corner reads as one stack of controls. */}
+          <div style={{
+            flex: stackedComposer ? "none" : 1,
+            minWidth: 0,
+            display: "flex",
+          }}>
           <textarea
             ref={textareaRef}
             className="chat-input-textarea"
@@ -2493,7 +2582,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             }
             rows={1}
             style={{
-              flex: stackedComposer ? "none" : 1,
+              // The wrapper carries the row's flex weight; the box fills it.
+              flex: 1,
               minWidth: 0,
               width: "100%",
               background: "none",
@@ -2504,12 +2594,32 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               fontSize: "var(--chat-content-font-size, 14px)",
               lineHeight: 1.6,
               fontFamily: "inherit",
-              minHeight: compact ? 96 : 24,
+              // Two lines alone leave the expand toggle and the send button
+              // touching on the card's corner; this keeps them apart.
+              minHeight: compact ? 96 : showComposerExpand ? 58 : 24,
               maxHeight: 200,
+              // Keeps a wrapped first line clear of the expand toggle on the
+              // card's corner.
+              paddingRight: showComposerExpand ? 26 : 0,
+              // Expanded: half the visible page plus a tenth, so a phone keyboard
+              // or a short window shrinks it with the page. min-height outranks
+              // max-height.
+              ...(composerExpanded && !compact
+                ? { minHeight: "calc(var(--app-viewport-height, 100dvh) * 0.55)" }
+                : {}),
               overflow: "auto",
             }}
           />
+          </div>
 
+          {showComposerExpand && (
+            <ComposerExpandButton
+              expanded={composerExpanded}
+              onClick={() => setComposerExpanded((expanded) => !expanded)}
+              label={composerExpanded ? t("i18n.collapse") : t("i18n.expand")}
+              hint={composerExpanded ? t("i18n.collapse") : t("i18n.expand")}
+            />
+          )}
           {isStreaming && !bashMode ? (
             <div style={{ display: "flex", alignItems: "stretch", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
               {onSideChat && (
